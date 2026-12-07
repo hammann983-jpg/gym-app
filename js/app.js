@@ -57,6 +57,7 @@
   function logo() { return '<div class="logo"><img src="icons/mark-256.png?v=' + C.VERSION + '" alt="">' + esc(C.APP_NAME) + "</div>"; }
 
   function exName(id) {
+    if (String(id).indexOf("x_") === 0) return String(id).slice(2); // eigene Übung
     var n = NAMES[id];
     return (n && (n[window.I18N.lang()] || n.en)) || (EXBY[id] && EXBY[id].name) || id;
   }
@@ -225,10 +226,36 @@
     return focusList(s).map(function (f) { return t("focus." + f); }).join(" · ");
   }
   function focusLine(s) { return focusList(s).map(function (f) { return t("focus." + f); }).join(" · "); }
+  function items(week) {
+    var base = window.Plan.weekItems(S.plan, week), o = S.order && S.order[week];
+    if (o && o.length === base.length && o.slice().sort(function (x, y) { return x - y; }).every(function (v, i) { return v === i; })) return o.map(function (i) { return base[i]; });
+    return base;
+  }
   function cur() {
     var c = window.Plan.cursor(S.plan, S.done || 0);
+    c.items = items(c.week); c.item = c.items[c.pos];
     c.idx = c.item.i;
     return c;
+  }
+  function itemTitle(it, week) {
+    if (it.t === "run") { var r = adj(window.Run.week(S.plan.run, week).runs[it.j]); return runTitle(r) + (hasSize(r) ? " · " + runSize(r) : ""); }
+    var s = sess(it.i, week);
+    return sessionTitle(s) + (s.type === "fb" ? "" : " · " + headline(s));
+  }
+  // Eine andere Einheit dieser Woche vorziehen. Die Woche behält ihre Einheiten, nur die Reihenfolge ändert sich.
+  function choose(pos) {
+    var c = cur(); if (!(pos > c.pos && pos < c.items.length)) return;
+    var typed = S.draft && S.draft.ex && Object.keys(S.draft.ex).some(function (k) { return S.draft.ex[k].some(function (r) { return r.done || r.kg || r.reps; }); });
+    if (typed && !window.confirm(t("pick.lose"))) return;
+    var base = window.Plan.weekItems(S.plan, c.week).map(function (x, i) { return i; });
+    var o = S.order && S.order[c.week] && S.order[c.week].length === base.length ? S.order[c.week].slice() : base;
+    o.splice(c.pos, 0, o.splice(pos, 1)[0]);
+    S.order = S.order || {}; S.order[c.week] = o; S.draft = null; ui.tab = "today"; ui.err = ""; save(); render(); window.scrollTo(0, 0);
+  }
+  function pickBox(c) {
+    var rest = c.items.slice(c.pos + 1);
+    if (!rest.length) return "";
+    return '<details class="pick"><summary>' + esc(t("pick.title")) + '</summary><p class="qhint">' + esc(t("pick.hint")) + "</p>" + rest.map(function (it, k) { return '<button class="qaitem" data-choose="' + (c.pos + 1 + k) + '"><span>' + esc(itemTitle(it, c.week)) + "</span></button>"; }).join("") + "</details>";
   }
   // ---------- Diagramme ----------
   function svgChart(kind, pts, fmt, label) {
@@ -309,9 +336,17 @@
     }).join("");
   }
 
+  function applyRep(s, rep) {
+    if (!rep) return s;
+    return { type: s.type, letter: s.letter, focus: s.focus, exercises: s.exercises.map(function (x) { return rep[x.id] || x; }) };
+  }
+  function sessNow(c) {
+    var s = sess(c.idx, c.week);
+    return S.draft && S.draft.seq === c.seq ? applyRep(s, S.draft.rep) : s;
+  }
   function ensureDraft(c) {
     var s = sess(c.idx, c.week);
-    if (S.draft && S.draft.seq === c.seq && S.draft.ex && s.exercises.every(function (x) { return S.draft.ex[x.id]; })) return S.draft;
+    if (S.draft && S.draft.seq === c.seq && S.draft.ex && applyRep(s, S.draft.rep).exercises.every(function (x) { return S.draft.ex[x.id]; })) return S.draft;
     var d = { seq: c.seq, ex: {} };
     s.exercises.forEach(function (x) {
       var n = setsAt(x, c.week), arr = [];
@@ -387,7 +422,7 @@
     if (!(S.draft && S.draft.seq === c.seq && S.draft.run)) { S.draft = { seq: c.seq, run: true, min: "", km: "" }; save(); }
     var d = S.draft, pace = paceText(r, w.rung), zone = window.Run.zone(r, w.rung);
     var h = hello() + '<div class="sec">' + esc(t("today.next")) + " · " + esc(sportName(r)) + '</div><h2 class="big">' + esc(runTitle(r)) + '</h2><div class="chips"><span class="pill acc">' + esc(t("today.week", { n: Math.min(c.week, p.weeks), total: p.weeks })) + '</span>' + (hasSize(r) ? '<span class="pill">' + esc(runSize(r)) + "</span>" : "") + "</div>";
-    h += notice(p, c) + goalCard(weekGoalDone(), c.items.length) + notesHtml();
+    h += notice(p, c) + goalCard(weekGoalDone(), c.items.length) + pickBox(c) + notesHtml();
     h += '<div class="card"><h3>' + esc(weekLine(w)) + "</h3>";
     if (hasSize(r)) h += '<div class="pex"><span>' + esc(t("run.total")) + "</span><span>" + esc(runSize(r)) + "</span></div>";
     runSteps(r).forEach(function (x) { h += "<p><b>" + esc(x) + "</b></p>"; });
@@ -466,18 +501,19 @@
     runAuto();
     var c = cur();
     if (c.item.t === "run") return runToday(p, c);
-    var s = sess(c.idx, c.week), d = ensureDraft(c), deload = window.Plan.isDeload(c.week);
+    var d = ensureDraft(c), s = sessNow(c), deload = window.Plan.isDeload(c.week);
     var goal = c.items.length, got = weekGoalDone();
     var h = hello() + '<div class="sec">' + esc(t("today.next")) + (s.type === "fb" ? "" : " · " + esc(sessionTitle(s))) + '</div><h2 class="big">' + esc(headline(s)) + '</h2><div class="chips"><span class="pill acc">' + esc(t("today.week", { n: Math.min(c.week, p.weeks), total: p.weeks })) + '</span><span class="pill">' + esc(t("today.exercises", { n: s.exercises.length })) + "</span>" + (cardioFor(c.week, c.idx) ? '<span class="pill">+ ' + esc(t("cardio.pill", { min: cardioFor(c.week, c.idx).min })) + "</span>" : "") + "</div>";
     if (deload) h += '<div class="note warn">' + esc(t("today.deload")) + "</div>";
     if (((c.week - 1) % 8 === 0) && (c.week > 1 || p.cycle)) h += '<div class="note">' + esc(t("block.new")) + "</div>";
-    h += notice(p, c) + goalCard(got, goal);
+    h += notice(p, c) + goalCard(got, goal) + pickBox(c);
     h += notesHtml();
+    h += '<details class="know warm"><summary>' + esc(t("warm.title")) + '</summary><ul class="tips">' + [1, 2, 3].map(function (n) { return "<li>" + esc(t("warm." + n)) + "</li>"; }).join("") + "</ul></details>";
     h += '<p class="qhint">' + esc(t("today.hint")) + "</p>";
     s.exercises.forEach(function (x, i) {
       var hist = history(x.id), sug = window.Plan.suggest(x, hist), n = d.ex[x.id].length;
       h += '<div class="card ex"><div class="exhead"><span class="n">' + (i + 1) + '</span><div class="exname"><b>' + esc(exName(x.id)) + "</b><small>" +
-        esc(t("today.setsline", { sets: n, reps: x.text, rest: fmtRest(x.rest) })) + '</small></div><button class="tipbtn" data-info="' + x.id + '">' + esc(t("info.btn")) + "</button></div>";
+        esc(t("today.setsline", { sets: n, reps: x.text, rest: fmtRest(x.rest) })) + '</small></div><div class="exbtns">' + (EXBY[x.id] ? '<button class="tipbtn" data-info="' + x.id + '">' + esc(t("info.btn")) + "</button>" : "") + '<button class="tipbtn alt" data-busy="' + i + '">' + esc(t("busy.btn")) + "</button></div></div>";
       if (sug) h += '<div class="sug">' + esc(t("today.sug." + sug.why, { kg: nf(sug.kg, 2) })) + "</div>";
       if (x.superset && i === 0) h += '<div class="sug">' + esc(t("today.superset")) + "</div>";
       d.ex[x.id].forEach(function (r, j) {
@@ -490,6 +526,7 @@
       h += "</div>";
     });
     h += cardioBox(cardioFor(c.week, c.idx), d);
+    h += '<label class="note-l" for="sessnote">' + esc(t("note.session")) + '</label><textarea id="sessnote" rows="2" maxlength="300" placeholder="' + esc(t("note.session.ph")) + '">' + esc(d.note || "") + "</textarea>";
     h += '<p class="err" id="err" role="alert">' + esc(ui.err) + '</p><button class="btn" id="finish">' + esc(t("today.finish")) + "</button>";
     return h;
   }
@@ -517,7 +554,7 @@
   }
   function finishSession() {
     stopRest();
-    var c = cur(), s = sess(c.idx, c.week), d = S.draft, vol = 0, sets = 0, prs = [], entry = { date: iso(new Date()), seq: c.seq, week: c.week, type: s.type, letter: s.letter, ex: [], vol: 0 };
+    var c = cur(), s = sessNow(c), d = S.draft, vol = 0, sets = 0, prs = [], entry = { date: iso(new Date()), seq: c.seq, week: c.week, type: s.type, letter: s.letter, ex: [], vol: 0 };
     s.exercises.forEach(function (x) {
       var done = (d.ex[x.id] || []).filter(function (r) { return r.done; }).map(function (r) { return { kg: num(r.kg), reps: num(r.reps) }; });
       if (!done.length) return;
@@ -534,6 +571,7 @@
       if (!(cv.min >= 1 && cv.min <= 600 && cv.kmh >= 0 && cv.kmh <= 30 && cv.incline >= 0 && cv.incline <= 40)) { ui.err = t("cardio.invalid"); render(); return; }
       entry.cardio = cv;
     }
+    var nt = cleanName(d.note || "").slice(0, 300); if (nt) entry.note = nt;
     entry.vol = vol; S.log.push(entry); S.done = (S.done || 0) + 1; S.draft = null; ui.err = "";
     entry.focus = s.focus || []; entry.prs = prs; entry.weeks = S.plan.weeks;
     ui.finish = { vol: vol, sets: sets, prs: prs, idx: S.log.length - 1 }; save(); render();
@@ -552,16 +590,22 @@
     if (inj.length) lines.push(t("why.injury", { l: inj.map(function (x) { return t("o.verletzungen." + x); }).join(", ") }));
     return '<details class="know why"' + (S.done ? "" : " open") + "><summary>" + esc(t("why.title")) + '</summary><ul class="tips">' + lines.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul></details>";
   }
+  function volumeBox(p) {
+    var v = window.Plan.volume({ sessions: p.sessions.map(function (s, i) { return sess(i, 1); }) }), keys = Object.keys(v).sort(function (a, b) { return v[b] - v[a]; });
+    if (!keys.length) return "";
+    var cap = { anfaenger: 10, fortgeschritten: 16, erfahren: 20 }[p.level] || 10;
+    return '<details class="know why"><summary>' + esc(t("vol.title")) + '</summary><ul class="tips">' + keys.map(function (k) { return "<li>" + esc(t("vol." + k)) + ": <b>" + v[k] + "</b></li>"; }).join("") + "</ul><p class=\"qhint\" style=\"padding:0 16px 14px\">" + esc(t("vol.note", { cap: cap })) + "</p></details>";
+  }
   function planView() {
     var p = ensurePlan();
     if (!p) return "";
     var c = cur(), w = ui.planWeek || Math.min(c.week, p.weeks), before = window.Plan.doneBefore(p, w), rw = p.run ? window.Run.week(p.run, w) : null;
-    var h = whyBox() + '<div class="weeks">' + Array.from({ length: p.weeks }, function (_, i) { var k = i + 1; return '<button data-week="' + k + '" aria-pressed="' + (k === w) + '"' + (k === Math.min(c.week, p.weeks) ? ' class="now"' : "") + ">" + k + (window.Plan.isDeload(k) ? "·" : "") + "</button>"; }).join("") + "</div>";
+    var h = whyBox() + volumeBox(p) + '<div class="weeks">' + Array.from({ length: p.weeks }, function (_, i) { var k = i + 1; return '<button data-week="' + k + '" aria-pressed="' + (k === w) + '"' + (k === Math.min(c.week, p.weeks) ? ' class="now"' : "") + ">" + k + (window.Plan.isDeload(k) ? "·" : "") + "</button>"; }).join("") + "</div>";
     h += '<div class="sec">' + esc(t("plan.week")) + " " + w + (window.Plan.isDeload(w) ? " · " + esc(t("plan.deloadnote")) : "") + "</div>";
     if (window.Plan.isDeload(w)) h += '<div class="note warn">' + esc(t("today.deload")) + "</div>";
     if (rw) h += '<div class="note">' + esc(weekLine(rw)) + "</div>";
     h += notesHtml();
-    window.Plan.weekItems(p, w).forEach(function (it, i) {
+    (w === c.week ? c.items : window.Plan.weekItems(p, w)).forEach(function (it, i) {
       var isDone = (S.done || 0) > before + i, tick = isDone ? '<span class="pill acc">' + icon("check") + "</span>" : "";
       if (it.t === "run") {
         var r = w >= c.week ? adj(rw.runs[it.j]) : rw.runs[it.j], pace = paceText(r, rw.rung);
@@ -595,11 +639,28 @@
       by[m].forEach(function (x) {
         var l = x.l, sets = l.ex.reduce(function (a, e) { return a + e.sets.length; }, 0), d = new Date(l.date + "T12:00:00");
         var info = l.type === "run" ? runStats(l).map(function (v) { return v[1] + " " + v[2]; }).join(" · ") : t("prog.entry", { vol: nf(l.vol, 0), sets: sets }) + (l.cardio ? " · " + t("cardio.pill", { min: nf(l.cardio.min, 0) }) : "");
-        h += '<div class="card hist"><div><b>' + esc(logTitle(l)) + "</b><small>" + esc(d.toLocaleDateString(window.I18N.lang(), { weekday: "short", day: "numeric", month: "short" })) + " · " + esc(info) + '</small></div><div class="hr"><button class="swap" data-edit="' + x.i + '">' + esc(t("edit.btn")) + '</button><button class="swap" data-share="' + x.i + '">' + esc(t("share.btn")) + "</button></div></div>";
+        h += '<div class="card hist"><div><b>' + esc(logTitle(l)) + "</b><small>" + esc(d.toLocaleDateString(window.I18N.lang(), { weekday: "short", day: "numeric", month: "short" })) + " · " + esc(info) + (l.note ? "<br>" + esc(l.note) : "") + '</small></div><div class="hr"><button class="swap" data-edit="' + x.i + '">' + esc(t("edit.btn")) + '</button><button class="swap" data-share="' + x.i + '">' + esc(t("share.btn")) + "</button></div></div>";
       });
       h += "</details>";
     });
     return h;
+  }
+  function busySheet() {
+    var c = cur(), s = sessNow(c), x = s.exercises[ui.busy]; if (!x) return "";
+    var alts = window.Plan.alternatives(S.answers, EX, s, x.id).slice(0, 8);
+    return '<div class="sheet-bg" id="busybg"><div class="sheet" role="dialog" aria-modal="true"><h2>' + esc(t("busy.title")) + "</h2><p>" + esc(t("busy.text", { n: exName(x.id) })) + "</p>" +
+      (alts.length ? '<div class="sec">' + esc(t("busy.alts")) + "</div>" + alts.map(function (e) { return '<button class="qaitem" data-busyalt="' + e.id + '"><span>' + esc(exName(e.id)) + "</span></button>"; }).join("") : "") +
+      '<div class="sec">' + esc(t("busy.own")) + '</div><div class="card ci"><input type="text" id="busyown" maxlength="40" placeholder="' + esc(t("busy.ph")) + '" aria-label="' + esc(t("busy.own")) + '"><p class="qhint">' + esc(t("busy.hint")) + '</p><button class="btn" id="busyset">' + esc(t("busy.use")) + "</button></div>" +
+      (x.orig ? '<button class="btn ghost" id="busyundo">' + esc(t("busy.undo")) + "</button>" : "") + '<button class="btn ghost" id="busyclose">' + esc(t("profile.close")) + "</button></div></div>";
+  }
+  function setReplacement(newX) {
+    var c = cur(), s = sessNow(c), x = s.exercises[ui.busy], d = S.draft; if (!x || !d) return;
+    var rows = (d.ex[x.id] || []).length || 3, orig = x.orig || x.id;
+    d.rep = d.rep || {};
+    if (newX) d.rep[orig] = newX; else delete d.rep[orig];
+    delete d.ex[x.id];
+    var id = newX ? newX.id : orig; d.ex[id] = []; for (var k = 0; k < rows; k++) d.ex[id].push({ kg: "", reps: "", done: false });
+    ui.busy = null; save(); render();
   }
   function editSheet() {
     var l = S.log[ui.edit]; if (!l) return "";
@@ -983,6 +1044,7 @@
     if (ui.info) h += infoSheet(ui.info);
     if (ui.share) h += shareSheet();
     if (ui.edit != null) h += editSheet();
+    if (ui.busy != null) h += busySheet();
     if (ui.ans) h += answersSheet();
     if (ui.fb) h += feedbackSheet();
     return h;
@@ -1159,13 +1221,30 @@
           });
         }
         b.setAttribute("aria-pressed", r.done); save();
-        var cx = cur(), sx = sess(cx.idx, cx.week), ex = sx && sx.exercises.find(function (x) { return x.id === parts[0]; });
+        var cx = cur(), sx = sessNow(cx), ex = sx && sx.exercises.find(function (x) { return x.id === parts[0]; });
         if (r.done && ex) startRest(ex.rest); else stopRest();
       };
     });
     on("finish", finishSession);
     $app.querySelectorAll("[data-edit]").forEach(function (b) { b.onclick = function () { ui.edit = Number(b.getAttribute("data-edit")); ui.ederr = ""; ui.month = S.log[ui.edit].date.slice(0, 7); render(); }; });
     on("edsave", saveEdit); on("eddel", deleteEntry);
+    $app.querySelectorAll("[data-busy]").forEach(function (b) { b.onclick = function () { ui.busy = Number(b.getAttribute("data-busy")); render(); }; });
+    $app.querySelectorAll("[data-busyalt]").forEach(function (b) {
+      b.onclick = function () {
+        var c = cur(), s = sessNow(c), x = s.exercises[ui.busy], ex = EXBY[b.getAttribute("data-busyalt")];
+        if (x && ex) setReplacement(window.Plan.replaceWith(S.answers, S.plan, x, ex));
+      };
+    });
+    on("busyset", function () {
+      var name = cleanName((document.getElementById("busyown").value || "").replace(/[:|\\\/]/g, " ")).slice(0, 40);
+      if (!name) { document.getElementById("busyown").focus(); return; }
+      var c = cur(), s = sessNow(c), x = s.exercises[ui.busy];
+      setReplacement({ id: "x_" + name, cat: x.cat, sets: x.sets, lo: x.lo, hi: x.hi, text: x.text, rest: x.rest, timed: false, compound: false, bodyweight: false, lower: x.lower, superset: x.superset, orig: x.orig || x.id });
+    });
+    on("busyundo", function () { setReplacement(null); });
+    on("busyclose", function () { ui.busy = null; render(); });
+    var sn = document.getElementById("sessnote"); if (sn) sn.oninput = function () { if (S.draft) { S.draft.note = sn.value; save(); } };
+    $app.querySelectorAll("[data-choose]").forEach(function (b) { b.onclick = function () { choose(Number(b.getAttribute("data-choose"))); }; });
     on("edclose", function () { ui.edit = null; render(); });
     on("mealopen", function () { ui.ansFood = true; openAnswers(); });
     on("ansopen", function () { ui.ansFood = false; openAnswers(); });

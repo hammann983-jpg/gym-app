@@ -370,6 +370,19 @@
     });
     return { type: s.type, letter: s.letter, exercises: list, focus: focusOf(list) };
   }
+  // Ersatz, wenn ein Gerät belegt ist: gleiche Bewegungsart, passendes Gerät, Verletzungsfilter, nichts doppelt
+  function alternatives(a, exercises, session, id) {
+    var cur = exercises.filter(function (e) { return e.id === id; })[0];
+    if (!cur) return [];
+    var E = equipSet(a), lvl = level(a), inj = (Array.isArray(a.verletzungen) ? a.verletzungen : []).filter(function (x) { return x !== "keine"; });
+    var used = session.exercises.map(function (x) { return x.id; });
+    return exercises.filter(function (e) { return e.kategorie === cur.kategorie && e.id !== id && used.indexOf(e.id) < 0 && available(e, E) && !blocked(e, inj) && rank(e.level) <= rank(lvl); });
+  }
+  // Übung durch eine andere der Liste ersetzen, Sätze bleiben
+  function replaceWith(a, plan, x, ex) {
+    var sc = scheme(plan.goal, plan.level, ex, Number(a.dauer_min) || 60);
+    return { id: ex.id, cat: ex.kategorie, sets: x.sets, lo: sc.lo, hi: sc.hi, text: sc.text, rest: sc.rest, timed: sc.timed, compound: !!COMPOUND[ex.kategorie], bodyweight: !loadable(ex), lower: !!LOWER[ex.kategorie], superset: x.superset, orig: x.orig || x.id };
+  }
   function volume(plan) {
     var v = {};
     plan.sessions.forEach(function (s) { s.exercises.forEach(function (x) { var g = GROUP[x.cat]; if (g) v[g] = (v[g] || 0) + x.sets; }); });
@@ -395,5 +408,5 @@
     return { kg: top, why: "same" };
   }
 
-  window.Plan = { sessionFor: sessionFor, cardio: cardio, cardioAt: cardioAt, totalWeeks: totalWeeks, weekItems: weekItems, doneBefore: doneBefore, cursor: cursor, runChain: runChain, RUNG_WEEKS: RUNG_WEEKS, planWeeks: planWeeks, prio: prio, goals: goals, focusOf: focusOf, generate: generate, volume: volume, level: level, goalType: goalType, equipSet: equipSet, available: available, blocked: blocked, isDeload: isDeload, setsFor: setsFor, suggest: suggest, split: split };
+  window.Plan = { alternatives: alternatives, replaceWith: replaceWith, sessionFor: sessionFor, cardio: cardio, cardioAt: cardioAt, totalWeeks: totalWeeks, weekItems: weekItems, doneBefore: doneBefore, cursor: cursor, runChain: runChain, RUNG_WEEKS: RUNG_WEEKS, planWeeks: planWeeks, prio: prio, goals: goals, focusOf: focusOf, generate: generate, volume: volume, level: level, goalType: goalType, equipSet: equipSet, available: available, blocked: blocked, isDeload: isDeload, setsFor: setsFor, suggest: suggest, split: split };
 })();

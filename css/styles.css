@@ -330,3 +330,16 @@ main > .sec { margin-bottom: 8px; }
 /* Installieren */
 .card.install { border-color: var(--accent-2); }
 .card.install a.btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
+
+/* Trainerblick */
+.pick { background: var(--surface); border: 1px solid var(--accent-2); border-radius: 14px; margin: 0 0 14px; overflow: hidden; }
+.pick summary { cursor: pointer; padding: 14px 16px; font-weight: 600; color: var(--accent-2); min-height: 50px; }
+.pick .qhint { padding: 0 16px 10px; }
+.pick .qaitem, .sheet .qaitem { width: 100%; display: grid; text-align: left; border: 0; border-top: 1px solid var(--line); background: transparent; padding: 13px 16px; margin: 0; border-radius: 0; }
+.sheet .qaitem { border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); margin: 6px 0 0; }
+.exbtns { display: grid; gap: 6px; justify-items: end; }
+.tipbtn.alt { color: var(--muted); }
+.know.warm { margin: 0 0 10px; }
+.know.warm .tips { margin: 0; padding: 0 16px 14px 34px; color: var(--muted); }
+.note-l { display: block; margin: 14px 0 6px; color: var(--muted); font-size: 13px; }
+#sessnote { width: 100%; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 12px; font: 500 15px var(--font-body); }
